@@ -104,6 +104,7 @@ impl ERC20Token {
                 balance: U256::ZERO,
                 nonce: 1,
                 code_hash: bytecode.hash_slow(),
+                account_id: None,
                 code: Some(bytecode),
             },
             storage: store.build().into_iter().collect(),

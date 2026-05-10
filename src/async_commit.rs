@@ -95,7 +95,7 @@ where
         // processing without immediate validation failures. However, during the final commitment
         // phase, the system enforces strict nonce monotonicity checks to guarantee transaction
         // integrity and prevent double-spending attacks.
-        let ResultAndState { result, state, lazy_reward } = result_and_state;
+        let ResultAndState { result, state, .. } = result_and_state;
         if !self.disable_nonce_check {
             match self.state_ref().basic_ref(tx_env.caller) {
                 Ok(info) => {
@@ -140,14 +140,10 @@ where
         }
         self.state_mut().commit(state);
 
-        // In Ethereum, each transaction includes a miner reward, which would introduce write
-        // conflicts in the read-write set if implemented naively, preventing parallel transaction
-        // execution. Grevm adopts an optimized approach: it defers miner reward distribution until
-        // the transaction commitment phase rather than during execution. This design ensures
-        // correct concurrency - even if subsequent transactions access the miner's account, they
-        // will read the proper miner state from ParallelState (verified via commit_idx) without
-        // creating artificial dependencies.
-        let coinbase = self.coinbase;
-        assert!(self.state_mut().increment_balances(vec![(coinbase, lazy_reward)]).is_ok());
+        // Lazy beneficiary reward is now applied externally by the Magnus adapter post-batch.
+        // revm 37 charges fees per-tx during execution; coinbase is hot but Magnus's adapter
+        // routes parallel batches through a sentinel beneficiary and applies accumulated
+        // rewards once at the end of the batch.
+        let _ = self.coinbase;
     }
 }

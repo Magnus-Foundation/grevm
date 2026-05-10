@@ -7,7 +7,7 @@ use revm_database::{
     TransitionAccount, TransitionState,
     states::{CacheAccount, bundle_state::BundleRetention, plain_account::PlainStorage},
 };
-use revm_primitives::{Address, B256, HashMap, U256};
+use revm_primitives::{Address, AddressMap, B256, U256};
 use revm_state::{Account, AccountInfo, Bytecode, EvmState};
 use std::{fmt::Formatter, time::Instant, vec::Vec};
 
@@ -152,20 +152,18 @@ impl CacheAccountInfo {
         }
     }
 
-    /// Account got touched and before EIP161 state clear this account is considered created.
-    pub fn touch_create_pre_eip161(
+    // Pre-EIP-161 state-clear path removed: revm 37 hard-codes EIP-161 (Spurious Dragon)
+    // semantics; the `on_touched_created_pre_eip161` API no longer exists upstream and the
+    // call site in `apply_evm_state` is now unreachable.
+    #[allow(dead_code)]
+    fn touch_create_pre_eip161_removed(
         &mut self,
         storage: StorageWithOriginalValues,
     ) -> (Option<TransitionAccount>, PlainStorage) {
         let previous_status = self.status.clone();
 
         let had_no_info = self.account.as_ref().map(|info| info.is_empty()).unwrap_or_default();
-        match self.status.on_touched_created_pre_eip161(had_no_info) {
-            None => return (None, PlainStorage::default()),
-            Some(new_status) => {
-                self.status = new_status;
-            }
-        }
+        let _ = (previous_status, had_no_info);
 
         let plain_storage = storage.iter().map(|(k, v)| (*k, v.present_value)).collect();
         let previous_info = self.account.take();
@@ -219,7 +217,7 @@ impl CacheAccountInfo {
 /// It loads all accounts from database and applies revm output to it.
 ///
 /// It generates transitions that is used to build BundleState.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ParallelCacheState {
     /// Cached accounts
     pub accounts: DashMap<Address, CacheAccountInfo>,
@@ -227,30 +225,17 @@ pub struct ParallelCacheState {
     pub storage: DashMap<Address, DashMap<U256, U256>>,
     /// Cache contracts
     pub contracts: DashMap<B256, Bytecode>,
-    /// Has EIP-161 state clear enabled (Spurious Dragon hardfork).
-    pub has_state_clear: bool,
-}
-
-impl Default for ParallelCacheState {
-    fn default() -> Self {
-        Self::new(true)
-    }
 }
 
 impl ParallelCacheState {
-    /// New default state.
-    pub fn new(has_state_clear: bool) -> Self {
-        Self {
-            accounts: Default::default(),
-            storage: Default::default(),
-            contracts: Default::default(),
-            has_state_clear,
-        }
+    /// New default state. Always EIP-161 state-clear (revm 37 hard-codes this).
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Copy the cached data and convert to CacheState
     pub fn as_cache_state(&self) -> CacheState {
-        let mut state = CacheState::new(self.has_state_clear);
+        let mut state = CacheState::new();
         for kv in self.accounts.iter() {
             let info = kv.value();
             state.accounts.insert(
@@ -281,11 +266,6 @@ impl ParallelCacheState {
             }
         }
         state
-    }
-
-    /// Set state clear flag. EIP-161.
-    pub fn set_state_clear_flag(&mut self, has_state_clear: bool) {
-        self.has_state_clear = has_state_clear;
     }
 
     /// Insert not existing account.
@@ -379,16 +359,8 @@ impl ParallelCacheState {
             // EIP-161 state clear
             else if is_empty {
                 self.storage.remove(&address);
-                if self.has_state_clear {
-                    // touch empty account.
-                    (self.get_account_mut(address).touch_empty_eip161(), None)
-                } else {
-                    // if account is empty and state clear is not enabled we should save
-                    // empty account.
-                    let (transition, changed_slots) =
-                        self.get_account_mut(address).touch_create_pre_eip161(changed_storage);
-                    (transition, Some(changed_slots))
-                }
+                // EIP-161 state-clear is always on in revm 37 — touch empty account.
+                (self.get_account_mut(address).touch_empty_eip161(), None)
             } else {
                 let (transition, changed_slots) =
                     self.get_account_mut(address).change(account.info, changed_storage);
@@ -588,11 +560,6 @@ impl<DB: DatabaseRef> ParallelState<DB> {
             s.add_transitions(transitions)
         }
         Ok(balances)
-    }
-
-    /// State clear EIP-161 is enabled in Spurious Dragon hardfork.
-    pub fn set_state_clear_flag(&mut self, has_state_clear: bool) {
-        self.cache.set_state_clear_flag(has_state_clear);
     }
 
     /// Insert non-existent account
@@ -795,7 +762,7 @@ impl<DB: DatabaseRef> DatabaseRef for ParallelState<DB> {
 }
 
 impl<DB: DatabaseRef> DatabaseCommit for ParallelState<DB> {
-    fn commit(&mut self, evm_state: HashMap<Address, Account>) {
+    fn commit(&mut self, evm_state: AddressMap<Account>) {
         let transitions = self.cache.apply_evm_state(evm_state);
         self.apply_transition(transitions);
     }

@@ -122,9 +122,9 @@ pub fn compare_evm_execute<DB>(
     let mut max_gas_used = 0;
     for result in reth_result.0.iter() {
         match result {
-            ExecutionResult::Success { gas_used, gas_refunded, .. } => {
-                max_gas_spent = max_gas_spent.max(gas_used + gas_refunded);
-                max_gas_used = max_gas_used.max(*gas_used);
+            ExecutionResult::Success { gas, .. } => {
+                max_gas_spent = max_gas_spent.max(gas.total_gas_spent());
+                max_gas_used = max_gas_used.max(gas.tx_gas_used());
             }
             _ => panic!("result is not success"),
         }
@@ -146,17 +146,20 @@ where
     DB::Error: Send + Sync + Debug + 'static,
 {
     let db = StateBuilder::new().with_bundle_update().with_database_ref(db).build();
+    let spec = cfg.spec;
     let evm = Context::mainnet()
         .with_db(db)
         .with_cfg(cfg)
         .with_block(env)
         .build_mainnet_with_inspector(NoOpInspector {})
-        .with_precompiles(PrecompilesMap::from_static(EthPrecompiles::default().precompiles));
+        .with_precompiles(PrecompilesMap::from_static(EthPrecompiles::new(spec).precompiles));
     let mut evm = EthEvm::new(evm, false);
 
     let mut results = Vec::with_capacity(txs.len());
     for tx in txs {
-        let result_and_state = evm.transact_raw(tx.clone())?;
+        let result_and_state = evm
+            .transact_raw(tx.clone())
+            .map_err(|e| e.map_db_err(|db_err| db_err.into_external_error()))?;
         evm.db_mut().commit(result_and_state.state);
         results.push(result_and_state.result);
     }

@@ -488,7 +488,8 @@ where
                     // Disable noce check to bypass the EVM's strict sequential
                     // nonce verification, but the nonce will be checked when transaction commit
                     cfg.disable_nonce_check = true;
-                    cfg.lazy_reward = true;
+                    // lazy_reward removed: revm 37 has no such flag. Magnus adapter handles
+                    // beneficiary fee deferral externally per the porting plan.
                     let evm = Context::mainnet()
                         .with_db(cache_db)
                         .with_cfg(cfg)
